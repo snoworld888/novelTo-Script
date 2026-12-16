@@ -1,0 +1,110 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #faf8f5;
+  --color-ivory: #fefdfb;
+  --color-ink: #1e1b18;
+  --color-warm-gray: #78716c;
+  --color-warm-gray-light: #a8a29e;
+  --color-border: #e7e0d8;
+  --color-border-light: #f0ebe3;
+  --color-accent-hover: #3d3833;
+  --color-soft-amber: #f5f0e8;
+  --color-merlot: #8b4513;
+  --color-gold: #b8860b;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  background-color: var(--color-cream);
+  color: var(--color-ink);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-serif {
+  font-family: Georgia, "Noto Serif SC", "SimSun", "Songti SC", serif;
+}
+
+/* Subtle paper texture background */
+.bg-paper {
+  background-color: #faf8f5;
+  background-image:
+    radial-gradient(ellipse at 20% 50%, rgba(184, 134, 11, 0.04) 0%, transparent 60%),
+    radial-gradient(ellipse at 80% 20%, rgba(139, 69, 19, 0.03) 0%, transparent 50%),
+    radial-gradient(ellipse at 50% 80%, rgba(212, 168, 83, 0.05) 0%, transparent 60%);
+}
+
+/* Card style */
+.card-warm {
+  background: #fefdfb;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.03), 0 2px 8px rgba(0,0,0,0.02);
+}
+
+/* Input underline style */
+.input-underline {
+  background: transparent;
+  border: none;
+  border-bottom: 1.5px solid var(--color-border);
+  border-radius: 0;
+  padding: 0.625rem 0.125rem;
+  transition: border-color 0.15s;
+  outline: none;
+  width: 100%;
+  font-size: 0.9375rem;
+}
+.input-underline:focus {
+  border-bottom-color: var(--color-ink);
+}
+
+/* Primary button */
+.btn-primary {
+  background: var(--color-ink);
+  color: white;
+  border: none;
+  border-radius: 0.625rem;
+  padding: 0.625rem 1.25rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s, transform 0.1s;
+}
+.btn-primary:hover { background: var(--color-accent-hover); }
+.btn-primary:active { transform: scale(0.98); }
+.btn-primary:disabled { background: #d6d3d1; cursor: not-allowed; transform: none; }
+
+/* Dropdown */
+.dropdown {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 0.5rem;
+  background: #fefdfb;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  box-shadow: 0 4px 24px rgba(0,0,0,0.08);
+  min-width: 220px;
+  overflow: hidden;
+  z-index: 50;
+}
+.dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.625rem 1rem;
+  font-size: 0.8125rem;
+  color: var(--color-ink);
+  cursor: pointer;
+  transition: background 0.1s;
+  border: none;
+  background: none;
+  width: 100%;
+  text-align: left;
+}
+.dropdown-item:hover { background: #f5f0e8; }
+.dropdown-divider {
+  height: 1px;
+  background: var(--color-border);
+  margin: 0.25rem 0;
+}

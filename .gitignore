@@ -1,0 +1,7 @@
+.idea/
+backend/data/
+
+# 本地备份/临时
+*.bak
+*.bak-*
+*.orig
