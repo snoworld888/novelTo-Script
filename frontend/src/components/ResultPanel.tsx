@@ -203,7 +203,7 @@ function ProductionQueue({ script }: { script: Script }) {
   const [projectId, setProjectId] = useState(localStorage.getItem('drama_project_id') || '')
   const [jobs, setJobs] = useState<ProduceJob[]>([])
   const [pending, setPending] = useState(0)
-  const [cfg, setCfg] = useState<{ concurrency?: number; max_retry?: number; episodes?: Record<string, number> }>({})
+  const [cfg, setCfg] = useState<{ concurrency?: number; max_retry?: number; episodes?: Record<string, number>; engine?: string; auto_route?: boolean }>({})
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [novel, setNovel] = useState(localStorage.getItem('drama_novel_text') || '')
@@ -258,7 +258,7 @@ function ProductionQueue({ script }: { script: Script }) {
     <div className="space-y-4 text-sm">
       <section>
         <h3 className="font-serif font-bold text-ink mb-1">出图自动化（队列 · 串行/可配并发 · 自动重试）</h3>
-        <p className="text-xs text-warm-gray">一键或逐张提交都进队列，一次只跑一个，不并发撞锁。配置：并发 <b className="text-ink">{cfg.concurrency ?? 1}</b> ｜ 失败重试 <b className="text-ink">{cfg.max_retry ?? 1}</b> 次（改 `DRAMA_CONCURRENCY`/`DRAMA_MAX_RETRY` 可调）。</p>
+        <p className="text-xs text-warm-gray">提交即入队、按并发配置消费，不并发撞锁。配置：并发 <b className="text-ink">{cfg.concurrency ?? 1}</b> ｜ 重试 <b className="text-ink">{cfg.max_retry ?? 1}</b> ｜ 自动路由 <b className="text-ink">{cfg.auto_route ? "开" : "关"}</b> ｜ 当前引擎 <b className="text-ink">{cfg.engine || "—"}</b></p>
         <div className="flex items-center gap-2 mt-2">
           <input value={projectId} onChange={(e) => savePid(e.target.value)} placeholder="DramaClaw 项目ID (如 01M9Z…)"
             className="flex-1 text-xs px-2 py-1.5 border border-border rounded-lg focus:outline-none focus:border-warm-gray" />

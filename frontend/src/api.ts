@@ -236,6 +236,8 @@ export interface ProduceStatus {
   concurrency?: number
   max_retry?: number
   episodes?: Record<string, number>
+  engine?: string
+  auto_route?: boolean
 }
 
 export async function produceBatch(

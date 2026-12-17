@@ -15,6 +15,7 @@ from novel_to_script import config as api_config
 from novel_to_script.auth import register_user, login_user, verify_token, get_user_profile, update_profile, change_password
 from novel_to_script.projects import (create_project, list_projects, get_project, save_project, delete_project, add_revision, list_revisions, get_revision)
 from novel_to_script import produce_queue
+from novel_to_script import engine
 
 api_router = APIRouter(prefix="/api")
 tasks: dict[str, dict] = {}
@@ -85,6 +86,14 @@ async def _process_conversion(task_id: str, user_id: int, text: str,
         tasks[task_id]["progress"] = 5
 
         provider = await _get_provider(user_id)
+        # 自动路由：真用 LLM 时先确保常驻 llm（出图任务会自动切回 image）
+        if not isinstance(provider, MockProvider):
+            try:
+                ok, note = await asyncio.to_thread(engine.ensure, "llm")
+                tasks[task_id]["engine"] = note
+                print(f"[convert] engine ensure llm -> ok={ok} {note}", file=sys.stderr, flush=True)
+            except Exception as e:
+                print(f"[convert] engine ensure error: {e}", file=sys.stderr, flush=True)
         _tc = time.time()
 
         def _on_batch(done: int, total: int) -> None:
@@ -161,6 +170,10 @@ async def api_complete(request: dict, req: Request):
     uid = _get_user_id(req)
     if not await api_config.has_api_key(uid):
         raise HTTPException(status_code=400, detail="请先设置 API Key")
+    try:
+        await asyncio.to_thread(engine.ensure, "llm")
+    except Exception as e:
+        print(f"[complete] engine ensure error: {e}", file=sys.stderr, flush=True)
     script_dict = request.get("script") or {}
     text = request.get("text") or ""
     fields = request.get("fields") or []   # 可显式指定 ["props","voice"]；空=自动补所有缺项
@@ -287,7 +300,8 @@ async def api_produce_status(req: Request):
     jobs = produce_queue.status()
     return {"jobs": jobs, "pending": produce_queue._queue.qsize(),
             "concurrency": produce_queue.CONCURRENCY, "max_retry": produce_queue.MAX_RETRY,
-            "episodes": produce_queue._episode}
+            "episodes": produce_queue._episode,
+            "engine": engine.current_resident(), "auto_route": engine.AUTO_ROUTE}
 
 
 @api_router.post("/chapters")

@@ -15,6 +15,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from novel_to_script import engine
+
 DRAMA_API = os.getenv("DRAMA_API", "http://127.0.0.1:8780/api/v1")
 DRAMA_BASE = os.getenv("DRAMA_BASE", "http://127.0.0.1:8780")
 JOB_TIMEOUT = float(os.getenv("DRAMA_JOB_TIMEOUT", "300"))
@@ -169,7 +171,8 @@ def _job_identity_plan(job):
     n = job.get("episode_num") or _resolve_episode(pid)
     if not n:
         job["status"] = "failed"; job["error"] = "无 episode，请先建集"; return
-    # 需要 beats 里有人物/对白，先确保剧本分镜
+    # 需要 beats 里有人物/对白，先确保剧本分镜（LLM）
+    engine.ensure("llm")
     try:
         if not (_api("GET", f"/projects/{pid}/episodes/{n}/beats", timeout=30).get("data") or []):
             _api("POST", f"/projects/{pid}/episodes/{n}/script/generate", {}, timeout=150)
@@ -180,6 +183,11 @@ def _job_identity_plan(job):
                 time.sleep(8)
     except Exception:
         pass
+    # 造型图出图需要图像引擎
+    ok, note = engine.ensure("image")
+    job["engine"] = note
+    if not ok:
+        job["status"] = "failed"; job["error"] = f"切图像引擎失败: {note}"; return
     pr = _api("POST", f"/projects/{pid}/episodes/{n}/identities/plan-async", {}, timeout=90)
     if pr.get("ok") is False:
         job["status"] = "failed"; job["error"] = pr.get("error") or "identities/plan-async 失败"; return
@@ -296,6 +304,14 @@ def _job_sketch(job):
 def _run_job_sync(job):
     kind = job["kind"]
     job["status"] = "running"
+    # 自动路由：图像类→image；建集→llm；identity_plan 在函数内先 llm 后 image
+    route_mode = {"portrait": "image", "identity_image": "image",
+                  "identity_portrait": "image", "sketch": "image", "prepare": "llm"}.get(kind)
+    if route_mode:
+        ok, note = engine.ensure(route_mode)
+        job["engine"] = note
+        if not ok:
+            job["status"] = "failed"; job["error"] = f"引擎切换失败({route_mode}): {note}"; return
     try:
         if kind == "portrait":
             _job_portrait(job)
