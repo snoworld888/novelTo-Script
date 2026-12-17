@@ -230,6 +230,16 @@ export interface ProduceJob {
   episode_num?: number | null
 }
 
+export interface EngineEvent {
+  ts: string
+  action: string
+  mode: string
+  from?: string | null
+  to?: string | null
+  ok: boolean
+  note?: string
+}
+
 export interface ProduceStatus {
   jobs: ProduceJob[]
   pending: number
@@ -238,6 +248,8 @@ export interface ProduceStatus {
   episodes?: Record<string, number>
   engine?: string
   auto_route?: boolean
+  engine_snapshot?: { resident?: string; llm_ready?: boolean; h3_ready?: boolean; adapter_up?: boolean; auto_route?: boolean }
+  engine_events?: EngineEvent[]
 }
 
 export async function produceBatch(

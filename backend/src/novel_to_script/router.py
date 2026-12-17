@@ -301,7 +301,15 @@ async def api_produce_status(req: Request):
     return {"jobs": jobs, "pending": produce_queue._queue.qsize(),
             "concurrency": produce_queue.CONCURRENCY, "max_retry": produce_queue.MAX_RETRY,
             "episodes": produce_queue._episode,
-            "engine": engine.current_resident(), "auto_route": engine.AUTO_ROUTE}
+            "engine": engine.current_resident(), "auto_route": engine.AUTO_ROUTE,
+            "engine_snapshot": await asyncio.to_thread(engine.snapshot),
+            "engine_events": engine.events()[:30]}
+
+
+@api_router.get("/engine/status")
+async def api_engine_status(req: Request):
+    _get_user_id(req)
+    return {"snapshot": await asyncio.to_thread(engine.snapshot), "events": engine.events()[:50]}
 
 
 @api_router.post("/chapters")

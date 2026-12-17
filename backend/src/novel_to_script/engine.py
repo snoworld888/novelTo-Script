@@ -19,6 +19,37 @@ ENSURE_TIMEOUT = float(os.getenv("GPU_ENSURE_TIMEOUT", "280"))
 _lock = threading.RLock()
 _TARGET = {"llm": "llm", "image": "h3(image)", "video": "h3(video)"}
 
+# 引擎事件环形缓冲（记录每次实际切换 / 失败）
+_events: list[dict] = []
+_MAX_EVENTS = 100
+
+
+def _log_event(action, mode, frm, to, ok, note=""):
+    _events.append({
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "action": action, "mode": mode, "from": frm, "to": to,
+        "ok": ok, "note": (note or "")[:120],
+    })
+    if len(_events) > _MAX_EVENTS:
+        del _events[:-_MAX_EVENTS]
+
+
+def events():
+    """最新在前。"""
+    return list(reversed(_events))
+
+
+def snapshot():
+    d = _get_json(BROKER + "/status") or {}
+    return {
+        "resident": d.get("resident"),
+        "llm_ready": d.get("llm_ready"),
+        "h3_ready": d.get("h3_ready"),
+        "h3_mode": d.get("h3_mode"),
+        "adapter_up": adapter_ok(),
+        "auto_route": AUTO_ROUTE,
+    }
+
 
 def _get_json(url, timeout=10):
     try:
@@ -74,15 +105,20 @@ def ensure(mode, timeout=None):
         cur = current_resident()
         if cur == want:
             if mode in ("image", "video") and not adapter_ok():
+                _log_event("restart_adapter", mode, cur, cur, True, "适配器掉线自愈")
                 _switch_ps(mode)
             return True, f"already {mode}"
         to = timeout or ENSURE_TIMEOUT
         res = _post_ensure(mode, to)
         if not res or not res.get("ok", False):
             ok, note = _switch_ps(mode)
+            _log_event("ensure_fail_ps", mode, cur, current_resident(), ok, note)
             return ok, f"broker ensure 失败→{note}"
         time.sleep(1)
         newr = current_resident()
         if mode in ("image", "video") and not adapter_ok():
+            _log_event("restart_adapter", mode, newr, newr, False, "切换后适配器未起")
             _switch_ps(mode)
-        return (newr == want), f"{cur} -> {newr}"
+        ok = (newr == want)
+        _log_event("switch", mode, cur, newr, ok)
+        return ok, f"{cur} -> {newr}"

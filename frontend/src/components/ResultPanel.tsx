@@ -5,7 +5,7 @@ import YAMLPreview, { cleanForYaml } from './YAMLPreview'
 import ScriptPreview from './ScriptPreview'
 import SceneCards from './SceneCards'
 import { toFountain } from '../utils/fountain'
-import { produceBatch, produceEnqueue, produceStatus, producePrepare, produceSketches, type ProduceJob } from '../api'
+import { produceBatch, produceEnqueue, produceStatus, producePrepare, produceSketches, type ProduceJob, type ProduceStatus } from '../api'
 
 interface Props { script: Script; onSave?: (script: Script) => void }
 
@@ -203,7 +203,7 @@ function ProductionQueue({ script }: { script: Script }) {
   const [projectId, setProjectId] = useState(localStorage.getItem('drama_project_id') || '')
   const [jobs, setJobs] = useState<ProduceJob[]>([])
   const [pending, setPending] = useState(0)
-  const [cfg, setCfg] = useState<{ concurrency?: number; max_retry?: number; episodes?: Record<string, number>; engine?: string; auto_route?: boolean }>({})
+  const [cfg, setCfg] = useState<ProduceStatus>({ jobs: [], pending: 0 })
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
   const [novel, setNovel] = useState(localStorage.getItem('drama_novel_text') || '')
@@ -316,6 +316,27 @@ function ProductionQueue({ script }: { script: Script }) {
             ))}
           </div>
         )}
+      </section>
+
+      <section>
+        <h4 className="text-xs font-bold text-warm-gray mb-2">引擎事件 (自动路由)</h4>
+        <div className="text-[11px] text-warm-gray mb-1">当前常驻：<b className="text-ink">{cfg.engine_snapshot?.resident || cfg.engine || '—'}</b>
+          ｜ LLM {cfg.engine_snapshot?.llm_ready ? '✓' : '✗'} ｜ 图像 {cfg.engine_snapshot?.h3_ready ? '✓' : '✗'} ｜ 适配器 {cfg.engine_snapshot?.adapter_up ? '✓' : '✗'}</div>
+        {(cfg.engine_events || []).length === 0
+          ? <div className="text-[11px] text-warm-gray-light">暂无切换事件（任务需要时会自动切换并记录）</div>
+          : (
+            <div className="space-y-1">
+              {(cfg.engine_events || []).slice(0, 12).map((e, i) => (
+                <div key={i} className="flex items-center gap-2 text-[11px]">
+                  <span className="text-warm-gray-light tabular-nums">{e.ts}</span>
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] ${e.ok ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>{e.action}</span>
+                  <span className="text-ink">{e.mode}</span>
+                  {e.from && <span className="text-warm-gray-light">{e.from} → {e.to}</span>}
+                  {e.note && <span className="text-warm-gray truncate">{e.note}</span>}
+                </div>
+              ))}
+            </div>
+          )}
       </section>
     </div>
   )
