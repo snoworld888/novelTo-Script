@@ -225,11 +225,21 @@ def _job_prepare(job):
         job["status"] = "failed"
         job["error"] = st.get("error") or (st.get("format_check") or {}).get("summary") or "ingest/start 失败"
         return
-    # 建集（不依赖 graph 节点；narrated 直接可 plan）
-    pl = _api("POST", f"/projects/{pid}/episodes/plan",
-              {"target_episodes": int(job.get("target_episodes") or 1), "planning_mode": "chapters"}, timeout=150)
+    # 建集：ingest 提交可能稍慢，遇“请先导入小说”退避重试
+    pl = {}
+    tp = time.time()
+    while time.time() - tp < PREPARE_TIMEOUT:
+        pl = _api("POST", f"/projects/{pid}/episodes/plan",
+                  {"target_episodes": int(job.get("target_episodes") or 1), "planning_mode": "chapters"}, timeout=150)
+        if pl.get("ok") is not False:
+            break
+        err = (pl.get("error") or "")
+        if ("导入" in err) or ("NOVEL" in err.upper()):
+            time.sleep(10)
+            continue
+        job["status"] = "failed"; job["error"] = err or "episodes/plan 失败"; return
     if pl.get("ok") is False:
-        job["status"] = "failed"; job["error"] = pl.get("error") or "episodes/plan 失败"; return
+        job["status"] = "failed"; job["error"] = pl.get("error") or "建集超时(小说未就绪)"; return
     t0 = time.time()
     while time.time() - t0 < PREPARE_TIMEOUT:
         ep = _api("GET", f"/projects/{pid}/episodes", timeout=30)
