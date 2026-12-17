@@ -4,11 +4,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from novel_to_script.database import init_db
+from novel_to_script.produce_queue import start_worker
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    start_worker()
     yield
 
 

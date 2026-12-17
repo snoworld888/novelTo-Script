@@ -214,3 +214,49 @@ export async function submitRevision(
   }
   return resp.json()
 }
+
+// ====== 出图任务队列 ======
+
+export interface ProduceJob {
+  id: string
+  project: string
+  kind: string
+  target: string
+  status: string
+  result_url?: string | null
+  error?: string | null
+  pos?: number
+}
+
+export async function produceBatch(
+  project: string, chars: string[], withIdentity: boolean,
+): Promise<{ ok: boolean; job_ids: string[]; count: number }> {
+  const resp = await fetch(`${BASE}/produce/batch`, {
+    method: 'POST', headers: headers(),
+    body: JSON.stringify({ project, chars, with_identity: withIdentity }),
+  })
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ detail: resp.statusText }))
+    throw new Error(err.detail ?? '入队失败')
+  }
+  return resp.json()
+}
+
+export async function produceEnqueue(
+  project: string, kind: string, target: string,
+): Promise<{ ok: boolean; job_id: string }> {
+  const resp = await fetch(`${BASE}/produce/enqueue`, {
+    method: 'POST', headers: headers(),
+    body: JSON.stringify({ project, kind, target }),
+  })
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ detail: resp.statusText }))
+    throw new Error(err.detail ?? '入队失败')
+  }
+  return resp.json()
+}
+
+export async function produceStatus(): Promise<{ jobs: ProduceJob[]; pending: number }> {
+  const resp = await fetch(`${BASE}/produce/status`, { headers: headers() })
+  return resp.json()
+}

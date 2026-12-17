@@ -14,6 +14,7 @@ from novel_to_script.assembler import assemble_script, fill_visual_prompts
 from novel_to_script import config as api_config
 from novel_to_script.auth import register_user, login_user, verify_token, get_user_profile, update_profile, change_password
 from novel_to_script.projects import (create_project, list_projects, get_project, save_project, delete_project, add_revision, list_revisions, get_revision)
+from novel_to_script import produce_queue
 
 api_router = APIRouter(prefix="/api")
 tasks: dict[str, dict] = {}
@@ -225,6 +226,41 @@ async def api_complete(request: dict, req: Request):
     print(f"[complete] result filled={filled} props={len(script.props)} voices={sum(1 for c in script.characters if c.voice_profile)}", file=sys.stderr, flush=True)
     return {"ok": True, "script": script.model_dump(), "filled": filled,
             "message": ("已补全: " + "、".join(filled)) if filled else "未补全到内容(道具/声线可能需重试，或原文信息不足)"}
+
+
+# ====== 出图任务队列 ======
+
+@api_router.post("/produce/enqueue")
+async def api_produce_enqueue(request: dict, req: Request):
+    """单张入队：用户逐张提交，进串行队列，不并发撞锁。"""
+    _get_user_id(req)
+    project = (request.get("project") or "").strip()
+    kind = (request.get("kind") or "portrait").strip()
+    target = (request.get("target") or "").strip()
+    if not project or not target:
+        raise HTTPException(status_code=400, detail="需要 project 与 target")
+    jid = produce_queue.enqueue(project, kind, target, request.get("extra"))
+    return {"ok": True, "job_id": jid, "queued": produce_queue._queue.qsize()}
+
+
+@api_router.post("/produce/batch")
+async def api_produce_batch(request: dict, req: Request):
+    """统一一键出图：整批(角色肖像[+造型图])入队，串行生产。"""
+    _get_user_id(req)
+    project = (request.get("project") or "").strip()
+    chars = request.get("chars") or []
+    with_identity = bool(request.get("with_identity"))
+    if not project or not chars:
+        raise HTTPException(status_code=400, detail="需要 project 与角色列表")
+    ids = produce_queue.enqueue_batch(project, [str(c) for c in chars], with_identity)
+    return {"ok": True, "job_ids": ids, "count": len(ids), "queued": produce_queue._queue.qsize()}
+
+
+@api_router.get("/produce/status")
+async def api_produce_status(req: Request):
+    _get_user_id(req)
+    jobs = produce_queue.status()
+    return {"jobs": jobs, "pending": produce_queue._queue.qsize()}
 
 
 @api_router.post("/chapters")

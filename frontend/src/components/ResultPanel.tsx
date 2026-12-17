@@ -5,10 +5,11 @@ import YAMLPreview, { cleanForYaml } from './YAMLPreview'
 import ScriptPreview from './ScriptPreview'
 import SceneCards from './SceneCards'
 import { toFountain } from '../utils/fountain'
+import { produceBatch, produceEnqueue, produceStatus, type ProduceJob } from '../api'
 
 interface Props { script: Script; onSave?: (script: Script) => void }
 
-type Tab = 'yaml' | 'characters' | 'stats' | 'script' | 'cards' | 'assets'
+type Tab = 'yaml' | 'characters' | 'stats' | 'script' | 'cards' | 'assets' | 'produce'
 
 export default function ResultPanel({ script: initialScript, onSave }: Props) {
   const [tab, setTab] = useState<Tab>('script')
@@ -21,6 +22,7 @@ export default function ResultPanel({ script: initialScript, onSave }: Props) {
     { key: 'cards', label: '场景卡片' },
     { key: 'characters', label: '角色表' },
     { key: 'assets', label: '出图素材' },
+    { key: 'produce', label: '🎬 出图' },
     { key: 'stats', label: '统计' },
     { key: 'yaml', label: 'YAML' },
   ]
@@ -92,6 +94,7 @@ export default function ResultPanel({ script: initialScript, onSave }: Props) {
       {tab === 'script' && <ScriptPreview script={script} onScriptUpdate={handleScriptUpdate} />}
 
       {tab === 'assets' && <VisualAssets script={script} />}
+      {tab === 'produce' && <ProductionQueue script={script} />}
     </div>
   )
 }
@@ -194,4 +197,96 @@ function VisualAssets({ script }: { script: Script }) {
 
 function StatCard({ label, value }: { label: string; value: string }) {
   return <div className="text-center p-4 bg-soft-amber/40 rounded-lg"><div className="text-xl font-bold text-ink font-serif">{value}</div><div className="text-xs text-warm-gray mt-0.5">{label}</div></div>
+}
+
+function ProductionQueue({ script }: { script: Script }) {
+  const [projectId, setProjectId] = useState(localStorage.getItem('drama_project_id') || '')
+  const [jobs, setJobs] = useState<ProduceJob[]>([])
+  const [pending, setPending] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const chars = (script.characters || []).map((c) => c.name).filter(Boolean)
+
+  const refresh = async () => {
+    try { const d = await produceStatus(); setJobs(d.jobs || []); setPending(d.pending || 0) } catch { /* ignore */ }
+  }
+  useEffect(() => { refresh(); const t = setInterval(refresh, 3000); return () => clearInterval(t) }, [])
+
+  const savePid = (v: string) => { setProjectId(v); localStorage.setItem('drama_project_id', v) }
+
+  const doBatch = async () => {
+    if (!projectId) { setMsg('请先填 DramaClaw 项目ID'); return }
+    if (!chars.length) { setMsg('无角色可出图'); return }
+    setBusy(true)
+    try {
+      const r = await produceBatch(projectId, chars, false)
+      setMsg(`已入队 ${r.count} 个肖像任务，正在串行生成…`)
+      await refresh()
+    } catch (e: any) { setMsg('失败: ' + (e?.message || e)) } finally { setBusy(false) }
+  }
+
+  const doOne = async (name: string, kind: string) => {
+    if (!projectId) { setMsg('请先填 DramaClaw 项目ID'); return }
+    setBusy(true)
+    try { await produceEnqueue(projectId, kind, name); setMsg(`已入队：${name} (${kind === 'portrait' ? '肖像' : '造型图'})`); await refresh() }
+    catch (e: any) { setMsg('失败: ' + (e?.message || e)) } finally { setBusy(false) }
+  }
+
+  const badge = (s: string) =>
+    s === 'done' ? 'bg-emerald-100 text-emerald-700' : s === 'failed' ? 'bg-red-100 text-red-700'
+    : s === 'running' ? 'bg-amber-100 text-amber-700' : 'bg-border/60 text-warm-gray'
+
+  return (
+    <div className="space-y-4 text-sm">
+      <section>
+        <h3 className="font-serif font-bold text-ink mb-1">出图自动化（串行队列）</h3>
+        <p className="text-xs text-warm-gray">统一一键出图，或逐张提交，都会进入队列<b>一次只跑一个</b>，不会再因并发点两次而报错。</p>
+        <div className="flex items-center gap-2 mt-2">
+          <input value={projectId} onChange={(e) => savePid(e.target.value)} placeholder="DramaClaw 项目ID (如 01M9Z…)"
+            className="flex-1 text-xs px-2 py-1.5 border border-border rounded-lg focus:outline-none focus:border-warm-gray" />
+        </div>
+        <div className="flex items-center gap-2 mt-2">
+          <button onClick={doBatch} disabled={busy || !chars.length}
+            className="text-xs px-3 py-1.5 bg-ink text-white rounded-lg disabled:opacity-40 hover:opacity-90">🎬 一键出图全部角色 ({chars.length})</button>
+          <button onClick={refresh} className="text-xs px-3 py-1.5 border border-border rounded-lg text-warm-gray hover:text-ink">刷新</button>
+          {pending > 0 && <span className="text-[11px] text-amber-700">队列中 {pending}…</span>}
+        </div>
+        {msg && <div className="text-[11px] text-warm-gray mt-2">{msg}</div>}
+      </section>
+
+      {chars.length > 0 && (
+        <section>
+          <h4 className="text-xs font-bold text-warm-gray mb-1">逐张提交</h4>
+          <div className="flex flex-wrap gap-1.5">
+            {chars.map((n) => (
+              <div key={n} className="flex items-center gap-1 text-[11px] border border-border rounded-lg overflow-hidden">
+                <span className="px-2 py-1 text-ink">{n}</span>
+                <button onClick={() => doOne(n, 'portrait')} disabled={busy} className="px-1.5 py-1 bg-soft-amber/60 hover:bg-soft-amber">肖像</button>
+                <button onClick={() => doOne(n, 'identity_portrait')} disabled={busy} className="px-1.5 py-1 bg-soft-amber/30 hover:bg-soft-amber">造型</button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section>
+        <h4 className="text-xs font-bold text-warm-gray mb-2">任务队列 ({jobs.length})</h4>
+        {jobs.length === 0 ? <div className="text-xs text-warm-gray-light">暂无任务</div> : (
+          <div className="space-y-1.5">
+            {jobs.map((j) => (
+              <div key={j.id} className="flex items-center gap-2 text-xs p-2 bg-soft-amber/20 rounded-lg">
+                <span className={`px-1.5 py-0.5 rounded text-[10px] ${badge(j.status)}`}>{j.status}</span>
+                <span className="text-ink">{j.target}</span>
+                <span className="text-warm-gray-light text-[10px]">{j.kind === 'portrait' ? '肖像' : j.kind === 'identity_portrait' ? '造型图' : j.kind}</span>
+                <div className="flex-1" />
+                {j.result_url && <a href={j.result_url} target="_blank" rel="noreferrer" className="text-ink underline text-[11px] shrink-0">查看图</a>}
+                {j.result_url && <img src={j.result_url} alt="" className="w-8 h-8 object-cover rounded border border-border shrink-0" />}
+                {j.error && <span className="text-red-600 text-[10px] max-w-[180px] truncate" title={j.error}>{j.error}</span>}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  )
 }
