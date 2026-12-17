@@ -265,7 +265,8 @@ async def api_produce_prepare(request: dict, req: Request):
     novel_text = request.get("novel_text") or ""
     if not project or not novel_text.strip():
         raise HTTPException(status_code=400, detail="需要 project 与小说正文")
-    jid = produce_queue.prepare_episode(project, novel_text, int(request.get("target_episodes") or 1))
+    jid = produce_queue.prepare_episode(project, novel_text, int(request.get("target_episodes") or 1),
+                                        request.get("spine_template") or "narrated")
     return {"ok": True, "job_id": jid}
 
 

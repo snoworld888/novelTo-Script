@@ -252,7 +252,7 @@ function ProductionQueue({ script }: { script: Script }) {
     s === 'done' ? 'bg-emerald-100 text-emerald-700' : s === 'failed' ? 'bg-red-100 text-red-700'
     : s === 'running' ? 'bg-amber-100 text-amber-700' : s === 'retrying' ? 'bg-orange-100 text-orange-700'
     : 'bg-border/60 text-warm-gray'
-  const kindLabel: Record<string, string> = { portrait: '肖像', identity_image: '造型图', identity_portrait: '造型定妆', prepare: '建集', sketch: '草图' }
+  const kindLabel: Record<string, string> = { portrait: '肖像', identity_image: '造型图', identity_portrait: '造型定妆', identity_plan: '造型图(建集)', prepare: '建集', sketch: '草图' }
 
   return (
     <div className="space-y-4 text-sm">
@@ -292,7 +292,7 @@ function ProductionQueue({ script }: { script: Script }) {
               <div key={n} className="flex items-center gap-1 text-[11px] border border-border rounded-lg overflow-hidden">
                 <span className="px-2 py-1 text-ink">{n}</span>
                 <button onClick={() => doOne(n, 'portrait')} disabled={busy} className="px-1.5 py-1 bg-soft-amber/60 hover:bg-soft-amber">肖像</button>
-                <button onClick={() => doOne(n, 'identity_image')} disabled={busy} className="px-1.5 py-1 bg-soft-amber/30 hover:bg-soft-amber">造型图</button>
+                <button onClick={() => doOne(n, 'identity_plan')} disabled={busy || !epNum} title={epNum ? '经建集产出造型图' : '需先建集'} className="px-1.5 py-1 bg-soft-amber/30 hover:bg-soft-amber disabled:opacity-40">造型图</button>
               </div>
             ))}
           </div>

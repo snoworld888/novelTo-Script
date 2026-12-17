@@ -123,9 +123,25 @@ def _identity_dict(pid, target, iid):
     return (d.get("data") or [{}])[0] if d.get("data") else None
 
 
+def _resolve_episode(pid):
+    """优先本进程缓存，否则实时查 DramaClaw 已建集。"""
+    if pid in _episode:
+        return _episode[pid]
+    try:
+        ep = _api("GET", f"/projects/{pid}/episodes", timeout=20)
+        lst = ep.get("data") or []
+        if lst:
+            num = int(lst[0].get("episode_num") or lst[0].get("num") or 1)
+            _episode[pid] = num
+            return num
+    except Exception:
+        pass
+    return None
+
+
 def _job_identity(job, which):
     pid, target = job["project"], job["target"]
-    if pid not in _episode:
+    if not _resolve_episode(pid):
         job["status"] = "failed"
         job["error"] = "需先建集(prepare)：identity 生图在无 episode 上下文时不执行"
         return
@@ -147,37 +163,81 @@ def _job_identity(job, which):
     job["status"] = "failed"; job["error"] = "造型图超时/未执行(DramaClaw端)"
 
 
+def _job_identity_plan(job):
+    """造型图的正确路径：episode 级 identities/plan-async（角色级 generate 在本 DramaClaw 版本是 no-op）。"""
+    pid = job["project"]
+    n = job.get("episode_num") or _resolve_episode(pid)
+    if not n:
+        job["status"] = "failed"; job["error"] = "无 episode，请先建集"; return
+    # 需要 beats 里有人物/对白，先确保剧本分镜
+    try:
+        if not (_api("GET", f"/projects/{pid}/episodes/{n}/beats", timeout=30).get("data") or []):
+            _api("POST", f"/projects/{pid}/episodes/{n}/script/generate", {}, timeout=150)
+            t = time.time()
+            while time.time() - t < PREPARE_TIMEOUT:
+                if (_api("GET", f"/projects/{pid}/episodes/{n}/beats", timeout=30).get("data") or []):
+                    break
+                time.sleep(8)
+    except Exception:
+        pass
+    pr = _api("POST", f"/projects/{pid}/episodes/{n}/identities/plan-async", {}, timeout=90)
+    if pr.get("ok") is False:
+        job["status"] = "failed"; job["error"] = pr.get("error") or "identities/plan-async 失败"; return
+    # 轮询：本角色 identity 出现 image_url 即完成
+    target = job.get("target")
+    q = urllib.parse.quote(target) if target else None
+    t0 = time.time()
+    while time.time() - t0 < PREPARE_TIMEOUT:
+        try:
+            if q:
+                its = _api("GET", f"/projects/{pid}/characters/{q}/identities", timeout=30).get("data") or []
+            else:
+                # 没有指定角色 → 轮询全角色任一 identity 出图即可
+                its = []
+                cs = _api("GET", f"/projects/{pid}/characters?summary=false", timeout=30).get("data") or []
+                for c in cs:
+                    its += _api("GET", f"/projects/{pid}/characters/{urllib.parse.quote(c.get('name',''))}/identities", timeout=30).get("data") or []
+            for it in its:
+                u = (it.get("image_url") or "").strip()
+                if u:
+                    job["result_url"] = DRAMA_BASE + u
+                    job["episode_num"] = n
+                    job["status"] = "done"
+                    return
+        except Exception:
+            pass
+        time.sleep(8)
+    job["status"] = "failed"; job["error"] = "造型图 plan 完成但未取到 image_url"
+
+
 def _job_prepare(job):
     pid = job["project"]
     novel = (job.get("novel_text") or "").strip()
     if not novel:
         job["status"] = "failed"; job["error"] = "缺少小说正文(novel_text)"; return
     fname = job.get("filename") or "novel.md"
+    spine = job.get("spine_template") or "narrated"  # narrated 接受散文；drama 需场景头
     _upload(f"/projects/{pid}/ingest/upload", fname, novel.encode("utf-8"),
-            extra={"spine_template": "drama"})
-    _api("POST", f"/projects/{pid}/ingest/start", {"filename": fname, "rebuild": True, "spine_template": "drama"}, timeout=60)
-    # 等知识图谱抽取完成
+            extra={"spine_template": spine})
+    st = _api("POST", f"/projects/{pid}/ingest/start",
+              {"filename": fname, "rebuild": True, "spine_template": spine}, timeout=90)
+    if st.get("ok") is False:
+        job["status"] = "failed"
+        job["error"] = st.get("error") or (st.get("format_check") or {}).get("summary") or "ingest/start 失败"
+        return
+    # 建集（不依赖 graph 节点；narrated 直接可 plan）
+    pl = _api("POST", f"/projects/{pid}/episodes/plan",
+              {"target_episodes": int(job.get("target_episodes") or 1), "planning_mode": "chapters"}, timeout=150)
+    if pl.get("ok") is False:
+        job["status"] = "failed"; job["error"] = pl.get("error") or "episodes/plan 失败"; return
     t0 = time.time()
-    graph_ok = False
     while time.time() - t0 < PREPARE_TIMEOUT:
-        g = _api("GET", f"/projects/{pid}/ingest/graph", timeout=30)
-        if (g.get("data") or {}).get("total_nodes", 0) > 0:
-            graph_ok = True; break
-        time.sleep(6)
-    if not graph_ok:
-        job["status"] = "failed"; job["error"] = "入库抽取超时(图谱为空)"; return
-    # 建集
-    _api("POST", f"/projects/{pid}/episodes/plan",
-         {"target_episodes": int(job.get("target_episodes") or 1), "planning_mode": "chapters"}, timeout=120)
-    t1 = time.time()
-    while time.time() - t1 < PREPARE_TIMEOUT:
         ep = _api("GET", f"/projects/{pid}/episodes", timeout=30)
         lst = ep.get("data") or []
         if lst:
-            num = lst[0].get("episode_num") or lst[0].get("num") or 1
-            _episode[pid] = int(num)
-            job["result_url"] = None
-            job["episode_num"] = int(num)
+            num = int(lst[0].get("number") or lst[0].get("episode_num") or 1)
+            _episode[pid] = num
+            job["episode_num"] = num
             job["status"] = "done"
             return
         time.sleep(6)
@@ -186,9 +246,21 @@ def _job_prepare(job):
 
 def _job_sketch(job):
     pid = job["project"]
-    n = job.get("episode_num") or _episode.get(pid)
+    n = job.get("episode_num") or _resolve_episode(pid)
     if not n:
         job["status"] = "failed"; job["error"] = "无 episode，请先建集"; return
+    # 确保有分镜(beats)；无则先生成剧本
+    try:
+        beats = (_api("GET", f"/projects/{pid}/episodes/{n}/beats", timeout=30).get("data") or [])
+        if not beats:
+            _api("POST", f"/projects/{pid}/episodes/{n}/script/generate", {}, timeout=150)
+            t = time.time()
+            while time.time() - t < PREPARE_TIMEOUT:
+                if (_api("GET", f"/projects/{pid}/episodes/{n}/beats", timeout=30).get("data") or []):
+                    break
+                time.sleep(8)
+    except Exception:
+        pass
     _api("POST", f"/projects/{pid}/episodes/{n}/sketches/generate",
          {"model": job.get("model") or "nanobanana", "grid_index": 0,
           "sketch_scene_grouping": True, "aspect_ratio": job.get("aspect_ratio") or "2:3"},
@@ -221,6 +293,8 @@ def _run_job_sync(job):
             _job_identity(job, "image")
         elif kind == "identity_portrait":
             _job_identity(job, "portrait")
+        elif kind == "identity_plan":
+            _job_identity_plan(job)
         elif kind == "prepare":
             _job_prepare(job)
         elif kind == "sketch":
@@ -243,7 +317,7 @@ async def _worker():
                 await loop.run_in_executor(None, _run_job_sync, job)
                 if job["status"] == "done":
                     break
-                if attempt < MAX_RETRY and job["kind"] not in ("prepare",):
+                if attempt < MAX_RETRY and job["kind"] not in ("prepare", "sketch", "identity_plan"):
                     job["status"] = "retrying"
                     await asyncio.sleep(2)
         finally:
@@ -271,9 +345,10 @@ def enqueue(project, kind, target, extra=None):
     return jid
 
 
-def prepare_episode(project, novel_text, target_episodes=1):
+def prepare_episode(project, novel_text, target_episodes=1, spine_template="narrated"):
     return enqueue(project, "prepare", project,
-                   {"novel_text": novel_text, "target_episodes": target_episodes})
+                   {"novel_text": novel_text, "target_episodes": target_episodes,
+                    "spine_template": spine_template})
 
 
 def enqueue_batch(project, chars, with_identity=False, kinds=("portrait",)):
@@ -282,7 +357,7 @@ def enqueue_batch(project, chars, with_identity=False, kinds=("portrait",)):
         for kind in kinds:
             ids.append(enqueue(project, kind, c))
         if with_identity:
-            ids.append(enqueue(project, "identity_image", c))
+            ids.append(enqueue(project, "identity_plan", c))
     return ids
 
 
