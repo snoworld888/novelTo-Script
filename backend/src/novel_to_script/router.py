@@ -245,22 +245,48 @@ async def api_produce_enqueue(request: dict, req: Request):
 
 @api_router.post("/produce/batch")
 async def api_produce_batch(request: dict, req: Request):
-    """统一一键出图：整批(角色肖像[+造型图])入队，串行生产。"""
+    """统一一键出图：整批(默认角色肖像)入队，按并发配置串行/并行生产。"""
     _get_user_id(req)
     project = (request.get("project") or "").strip()
     chars = request.get("chars") or []
     with_identity = bool(request.get("with_identity"))
+    kinds = request.get("kinds") or ["portrait"]
     if not project or not chars:
         raise HTTPException(status_code=400, detail="需要 project 与角色列表")
-    ids = produce_queue.enqueue_batch(project, [str(c) for c in chars], with_identity)
+    ids = produce_queue.enqueue_batch(project, [str(c) for c in chars], with_identity, tuple(kinds))
     return {"ok": True, "job_ids": ids, "count": len(ids), "queued": produce_queue._queue.qsize()}
+
+
+@api_router.post("/produce/prepare")
+async def api_produce_prepare(request: dict, req: Request):
+    """建集：小说入库→episode plan（造型图/草图的前置）。较慢，走 DramaClaw 模型链路。"""
+    _get_user_id(req)
+    project = (request.get("project") or "").strip()
+    novel_text = request.get("novel_text") or ""
+    if not project or not novel_text.strip():
+        raise HTTPException(status_code=400, detail="需要 project 与小说正文")
+    jid = produce_queue.prepare_episode(project, novel_text, int(request.get("target_episodes") or 1))
+    return {"ok": True, "job_id": jid}
+
+
+@api_router.post("/produce/sketches")
+async def api_produce_sketches(request: dict, req: Request):
+    """场景草图：对已建集的项目按集提交草图生成（需先 prepare）。"""
+    _get_user_id(req)
+    project = (request.get("project") or "").strip()
+    if not project:
+        raise HTTPException(status_code=400, detail="需要 project")
+    ids = produce_queue.enqueue_sketches(project, int(request.get("count") or 1), request.get("episode_num"))
+    return {"ok": True, "job_ids": ids, "count": len(ids)}
 
 
 @api_router.get("/produce/status")
 async def api_produce_status(req: Request):
     _get_user_id(req)
     jobs = produce_queue.status()
-    return {"jobs": jobs, "pending": produce_queue._queue.qsize()}
+    return {"jobs": jobs, "pending": produce_queue._queue.qsize(),
+            "concurrency": produce_queue.CONCURRENCY, "max_retry": produce_queue.MAX_RETRY,
+            "episodes": produce_queue._episode}
 
 
 @api_router.post("/chapters")

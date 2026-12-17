@@ -5,7 +5,7 @@ import YAMLPreview, { cleanForYaml } from './YAMLPreview'
 import ScriptPreview from './ScriptPreview'
 import SceneCards from './SceneCards'
 import { toFountain } from '../utils/fountain'
-import { produceBatch, produceEnqueue, produceStatus, type ProduceJob } from '../api'
+import { produceBatch, produceEnqueue, produceStatus, producePrepare, produceSketches, type ProduceJob } from '../api'
 
 interface Props { script: Script; onSave?: (script: Script) => void }
 
@@ -203,55 +203,85 @@ function ProductionQueue({ script }: { script: Script }) {
   const [projectId, setProjectId] = useState(localStorage.getItem('drama_project_id') || '')
   const [jobs, setJobs] = useState<ProduceJob[]>([])
   const [pending, setPending] = useState(0)
+  const [cfg, setCfg] = useState<{ concurrency?: number; max_retry?: number; episodes?: Record<string, number> }>({})
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const [novel, setNovel] = useState(localStorage.getItem('drama_novel_text') || '')
   const chars = (script.characters || []).map((c) => c.name).filter(Boolean)
+  const epNum = cfg.episodes?.[projectId]
 
   const refresh = async () => {
-    try { const d = await produceStatus(); setJobs(d.jobs || []); setPending(d.pending || 0) } catch { /* ignore */ }
+    try { const d = await produceStatus(); setJobs(d.jobs || []); setPending(d.pending || 0); setCfg(d) } catch { /* ignore */ }
   }
   useEffect(() => { refresh(); const t = setInterval(refresh, 3000); return () => clearInterval(t) }, [])
 
   const savePid = (v: string) => { setProjectId(v); localStorage.setItem('drama_project_id', v) }
+  const saveNovel = (v: string) => { setNovel(v); localStorage.setItem('drama_novel_text', v) }
+
+  const guard = (): boolean => { if (!projectId) { setMsg('请先填 DramaClaw 项目ID'); return false } return true }
 
   const doBatch = async () => {
-    if (!projectId) { setMsg('请先填 DramaClaw 项目ID'); return }
+    if (!guard()) return
     if (!chars.length) { setMsg('无角色可出图'); return }
     setBusy(true)
-    try {
-      const r = await produceBatch(projectId, chars, false)
-      setMsg(`已入队 ${r.count} 个肖像任务，正在串行生成…`)
-      await refresh()
-    } catch (e: any) { setMsg('失败: ' + (e?.message || e)) } finally { setBusy(false) }
+    try { const r = await produceBatch(projectId, chars, false); setMsg(`已入队 ${r.count} 个肖像任务`); await refresh() }
+    catch (e: any) { setMsg('失败: ' + (e?.message || e)) } finally { setBusy(false) }
   }
-
   const doOne = async (name: string, kind: string) => {
-    if (!projectId) { setMsg('请先填 DramaClaw 项目ID'); return }
+    if (!guard()) return
     setBusy(true)
-    try { await produceEnqueue(projectId, kind, name); setMsg(`已入队：${name} (${kind === 'portrait' ? '肖像' : '造型图'})`); await refresh() }
+    try { await produceEnqueue(projectId, kind, name); setMsg(`已入队：${name} (${kind})`); await refresh() }
+    catch (e: any) { setMsg('失败: ' + (e?.message || e)) } finally { setBusy(false) }
+  }
+  const doPrepare = async () => {
+    if (!guard()) return
+    if (!novel.trim()) { setMsg('建集需要粘贴小说正文'); return }
+    setBusy(true)
+    try { await producePrepare(projectId, novel, 1); setMsg('已入队建集（入库→建集，较慢，完成后才能出造型图/草图）'); await refresh() }
+    catch (e: any) { setMsg('失败: ' + (e?.message || e)) } finally { setBusy(false) }
+  }
+  const doSketches = async () => {
+    if (!guard()) return
+    if (!epNum) { setMsg('尚未建集，先点「建集」'); return }
+    setBusy(true)
+    try { await produceSketches(projectId, 1, epNum); setMsg(`已入队草图 (集 ${epNum})`); await refresh() }
     catch (e: any) { setMsg('失败: ' + (e?.message || e)) } finally { setBusy(false) }
   }
 
   const badge = (s: string) =>
     s === 'done' ? 'bg-emerald-100 text-emerald-700' : s === 'failed' ? 'bg-red-100 text-red-700'
-    : s === 'running' ? 'bg-amber-100 text-amber-700' : 'bg-border/60 text-warm-gray'
+    : s === 'running' ? 'bg-amber-100 text-amber-700' : s === 'retrying' ? 'bg-orange-100 text-orange-700'
+    : 'bg-border/60 text-warm-gray'
+  const kindLabel: Record<string, string> = { portrait: '肖像', identity_image: '造型图', identity_portrait: '造型定妆', prepare: '建集', sketch: '草图' }
 
   return (
     <div className="space-y-4 text-sm">
       <section>
-        <h3 className="font-serif font-bold text-ink mb-1">出图自动化（串行队列）</h3>
-        <p className="text-xs text-warm-gray">统一一键出图，或逐张提交，都会进入队列<b>一次只跑一个</b>，不会再因并发点两次而报错。</p>
+        <h3 className="font-serif font-bold text-ink mb-1">出图自动化（队列 · 串行/可配并发 · 自动重试）</h3>
+        <p className="text-xs text-warm-gray">一键或逐张提交都进队列，一次只跑一个，不并发撞锁。配置：并发 <b className="text-ink">{cfg.concurrency ?? 1}</b> ｜ 失败重试 <b className="text-ink">{cfg.max_retry ?? 1}</b> 次（改 `DRAMA_CONCURRENCY`/`DRAMA_MAX_RETRY` 可调）。</p>
         <div className="flex items-center gap-2 mt-2">
           <input value={projectId} onChange={(e) => savePid(e.target.value)} placeholder="DramaClaw 项目ID (如 01M9Z…)"
             className="flex-1 text-xs px-2 py-1.5 border border-border rounded-lg focus:outline-none focus:border-warm-gray" />
-        </div>
-        <div className="flex items-center gap-2 mt-2">
-          <button onClick={doBatch} disabled={busy || !chars.length}
-            className="text-xs px-3 py-1.5 bg-ink text-white rounded-lg disabled:opacity-40 hover:opacity-90">🎬 一键出图全部角色 ({chars.length})</button>
           <button onClick={refresh} className="text-xs px-3 py-1.5 border border-border rounded-lg text-warm-gray hover:text-ink">刷新</button>
+        </div>
+        <div className="flex items-center gap-2 mt-2 flex-wrap">
+          <button onClick={doBatch} disabled={busy || !chars.length}
+            className="text-xs px-3 py-1.5 bg-ink text-white rounded-lg disabled:opacity-40 hover:opacity-90">🎬 一键出肖像 ({chars.length})</button>
+          <button onClick={doPrepare} disabled={busy}
+            className="text-xs px-3 py-1.5 bg-indigo-600 text-white rounded-lg disabled:opacity-40 hover:opacity-90">🧱 建集(入库→episode)</button>
+          <button onClick={doSketches} disabled={busy || !epNum}
+            className="text-xs px-3 py-1.5 bg-violet-600 text-white rounded-lg disabled:opacity-40 hover:opacity-90">🎨 场景草图 {epNum ? `(集${epNum})` : '(需先建集)'}</button>
           {pending > 0 && <span className="text-[11px] text-amber-700">队列中 {pending}…</span>}
         </div>
         {msg && <div className="text-[11px] text-warm-gray mt-2">{msg}</div>}
+      </section>
+
+      <section>
+        <details className="text-xs">
+          <summary className="cursor-pointer text-warm-gray font-medium">建集用小说正文（粘贴原文，用于入库→建集；造型图/草图的前置）</summary>
+          <textarea value={novel} onChange={(e) => saveNovel(e.target.value)} rows={5}
+            placeholder="粘贴小说正文…" className="w-full mt-2 text-xs px-2 py-1.5 border border-border rounded-lg focus:outline-none focus:border-warm-gray" />
+        </details>
       </section>
 
       {chars.length > 0 && (
@@ -262,7 +292,7 @@ function ProductionQueue({ script }: { script: Script }) {
               <div key={n} className="flex items-center gap-1 text-[11px] border border-border rounded-lg overflow-hidden">
                 <span className="px-2 py-1 text-ink">{n}</span>
                 <button onClick={() => doOne(n, 'portrait')} disabled={busy} className="px-1.5 py-1 bg-soft-amber/60 hover:bg-soft-amber">肖像</button>
-                <button onClick={() => doOne(n, 'identity_portrait')} disabled={busy} className="px-1.5 py-1 bg-soft-amber/30 hover:bg-soft-amber">造型</button>
+                <button onClick={() => doOne(n, 'identity_image')} disabled={busy} className="px-1.5 py-1 bg-soft-amber/30 hover:bg-soft-amber">造型图</button>
               </div>
             ))}
           </div>
@@ -277,11 +307,11 @@ function ProductionQueue({ script }: { script: Script }) {
               <div key={j.id} className="flex items-center gap-2 text-xs p-2 bg-soft-amber/20 rounded-lg">
                 <span className={`px-1.5 py-0.5 rounded text-[10px] ${badge(j.status)}`}>{j.status}</span>
                 <span className="text-ink">{j.target}</span>
-                <span className="text-warm-gray-light text-[10px]">{j.kind === 'portrait' ? '肖像' : j.kind === 'identity_portrait' ? '造型图' : j.kind}</span>
+                <span className="text-warm-gray-light text-[10px]">{kindLabel[j.kind] || j.kind}{j.attempt && j.attempt > 1 ? ` ·#${j.attempt}` : ''}{j.episode_num ? ` ·ep${j.episode_num}` : ''}</span>
                 <div className="flex-1" />
                 {j.result_url && <a href={j.result_url} target="_blank" rel="noreferrer" className="text-ink underline text-[11px] shrink-0">查看图</a>}
                 {j.result_url && <img src={j.result_url} alt="" className="w-8 h-8 object-cover rounded border border-border shrink-0" />}
-                {j.error && <span className="text-red-600 text-[10px] max-w-[180px] truncate" title={j.error}>{j.error}</span>}
+                {j.error && <span className="text-red-600 text-[10px] max-w-[220px] truncate" title={j.error}>{j.error}</span>}
               </div>
             ))}
           </div>

@@ -226,6 +226,16 @@ export interface ProduceJob {
   result_url?: string | null
   error?: string | null
   pos?: number
+  attempt?: number
+  episode_num?: number | null
+}
+
+export interface ProduceStatus {
+  jobs: ProduceJob[]
+  pending: number
+  concurrency?: number
+  max_retry?: number
+  episodes?: Record<string, number>
 }
 
 export async function produceBatch(
@@ -256,7 +266,35 @@ export async function produceEnqueue(
   return resp.json()
 }
 
-export async function produceStatus(): Promise<{ jobs: ProduceJob[]; pending: number }> {
+export async function producePrepare(
+  project: string, novelText: string, targetEpisodes: number,
+): Promise<{ ok: boolean; job_id: string }> {
+  const resp = await fetch(`${BASE}/produce/prepare`, {
+    method: 'POST', headers: headers(),
+    body: JSON.stringify({ project, novel_text: novelText, target_episodes: targetEpisodes }),
+  })
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ detail: resp.statusText }))
+    throw new Error(err.detail ?? '建集入队失败')
+  }
+  return resp.json()
+}
+
+export async function produceSketches(
+  project: string, count: number, episodeNum?: number,
+): Promise<{ ok: boolean; job_ids: string[]; count: number }> {
+  const resp = await fetch(`${BASE}/produce/sketches`, {
+    method: 'POST', headers: headers(),
+    body: JSON.stringify({ project, count, episode_num: episodeNum }),
+  })
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ detail: resp.statusText }))
+    throw new Error(err.detail ?? '草图入队失败')
+  }
+  return resp.json()
+}
+
+export async function produceStatus(): Promise<ProduceStatus> {
   const resp = await fetch(`${BASE}/produce/status`, { headers: headers() })
   return resp.json()
 }
